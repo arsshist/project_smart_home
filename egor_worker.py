@@ -1,0 +1,96 @@
+# Рабочий поток Worker. Этот класс находится внутри функции run_gui.
+# В общем файле он стоит после класса SmartHomeWindow и перед строкой app = QApplication...
+
+    class Worker(QThread):
+        # Сигналы передают данные из рабочего потока в окно. Напрямую поток окно не трогает.
+        snapshot_ready = Signal(dict)
+        history_ready = Signal(list)
+        result = Signal(str, bool)
+
+        def __init__(self, path=DATABASE, factory=None):
+            super().__init__()
+            # Очередь заданий от окна.
+            self.jobs = queue.Queue()
+            # Флажок остановки: поднимается при закрытии окна.
+            self.stop = threading.Event()
+            self.path, self.factory = path, factory
+
+        # Кладёт задание (вид, данные) в очередь.
+        def submit(self, kind, **data):
+            self.jobs.put((kind, data))
+
+        # Qt вызывает run при старте потока. asyncio.run запускает асинхронный цикл.
+        def run(self):
+            asyncio.run(self._run_async())
+
+        async def _run_async(self):
+            store = None
+            engine = None
+            try:
+                store = Store(self.path)
+                engine = Engine(store, factory=self.factory)
+                previous = None
+                # Цикл работает, пока окно не попросит остановиться.
+                while not self.stop.is_set():
+                    try:
+                        # Берём задание без ожидания. Если очередь пуста, будет queue.Empty.
+                        kind, data = self.jobs.get_nowait()
+                    except queue.Empty:
+                        kind, data = None, {}
+                    if kind:
+                        try:
+                            message = 'Готово'
+                            if kind == 'connect':
+                                engine.link.open(data['port'])
+                                store.log('Подключение', data['port'] + ', 115200')
+                                message = 'Порт открыт. Ожидаю состояния Arduino'
+                            elif kind == 'disconnect':
+                                engine.link.close()
+                                store.log('Отключение', 'COM-порт освобождён')
+                                message = 'COM-порт освобождён'
+                            elif kind == 'device':
+                                await engine.manual_device(data['key'], data['value'])
+                                message = 'Команда отправлена'
+                            elif kind == 'run_scene':
+                                await engine.run_scene(data['id'])
+                                message = 'Команды сценария отправлены'
+                            elif kind == 'history':
+                                self.history_ready.emit(store.history())
+                                message = 'История обновлена'
+                            elif kind == 'auto_mode':
+                                engine.auto.mode_change(data['mode'])
+                                message = 'Режим выбран'
+                            else:
+                                raise ValueError('Неизвестная команда приложения')
+                            self.result.emit(message, True)
+                        except (OSError, ValueError, sqlite3.Error) as exc:
+                            if isinstance(exc, OSError) or isinstance(exc.__cause__, OSError):
+                                engine.link.close()
+                            message = str(exc)
+                            store.log('Ошибка', message)
+                            self.result.emit(message, False)
+                    # Если окно закрывают, выходим сразу.
+                    if self.stop.is_set():
+                        break
+                    try:
+                        await engine.link.poll()
+                    except (OSError, ValueError) as exc:
+                        engine.link.close()
+                        engine.link.description = 'Связь потеряна: ' + str(exc)
+                        store.log('Ошибка связи', str(exc))
+                        self.result.emit(str(exc), False)
+                    await engine.auto.tick()
+                    # Отправляем окну новые данные, только если они изменились.
+                    snapshot = engine.snapshot()
+                    if snapshot != previous:
+                        self.snapshot_ready.emit(snapshot)
+                        previous = snapshot
+                    # Короткая пауза, чтобы цикл не нагружал процессор.
+                    await asyncio.sleep(0.03)
+            except Exception as exc:
+                self.result.emit('Не удалось запустить Qt: ' + str(exc), False)
+            finally:
+                if engine:
+                    engine.link.close()
+                if store:
+                    store.close()
