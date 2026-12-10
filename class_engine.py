@@ -1,5 +1,3 @@
-import time
-from datetime import datetime, timezone
 class Engine:
     # self — текущий объект этого класса; self.имя — его атрибут
     # self.store      — объект базы данных: настройки, сценарии, присутствие и история
