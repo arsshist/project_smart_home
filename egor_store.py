@@ -183,3 +183,4 @@ class Store:
             self.db.execute('INSERT INTO qt_events(at,action,details) VALUES(?,?,?)',
                             (utcnow(), 'RFID', row['name'] + ': ' + ('дома' if row['present'] else 'не дома')))
             self.db.execute('DELETE FROM qt_events WHERE id <= (SELECT MAX(id)-10000 FROM qt_events)')
+
