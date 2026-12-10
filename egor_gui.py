@@ -1,6 +1,7 @@
-# Окно SmartHomeWindow и запуск приложения.
-# Класс Worker находится в egor_worker.py и в общем файле стоит внутри run_gui, перед строкой app = QApplication...
+# run_gui и окно SmartHomeWindow, точка запуска.
+# Класс Worker лежит в egor_worker.py и вставляется внутрь run_gui перед строкой app = QApplication...
 
+# Создаёт окно и запускает Qt. Импорты Qt внутри функции, чтобы тесты шли без Qt.
 def run_gui(testing=False):
     from PySide6.QtCore import QThread, Signal, Qt, QTimer
     from PySide6.QtGui import QFont, QFontDatabase
@@ -11,18 +12,16 @@ def run_gui(testing=False):
     )
     from serial.tools import list_ports
 
+    # Окно только показывает данные и отправляет задания в Worker; с Arduino и базой напрямую не работает.
     class SmartHomeWindow(QWidget):
         def __init__(self, path=DATABASE, factory=None):
             super().__init__()
             self.setWindowTitle('Умный дом — самостоятельный Qt');self.resize(850,850)
-            # busy — выполняется задание, кнопки на это время заблокированы.
             self.busy = False
             self.closing = False
             self.data = dict(connected=False, fresh=False, state=None, scenes=[], presence=[], connection='Не подключено')
             self.buttons = {}
             self.value_labels = {}
-            self.scene_rows = []
-            self.scene_signature = None
             root = QVBoxLayout(self)
             self.clock_label = QLabel()
             self.clock_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -56,25 +55,11 @@ def run_gui(testing=False):
                     for value in (1, 0):
                         text = ('Открыть' if value else 'Закрыть') if key == 'curtains' else ('Включить' if value else 'Выключить')
                         button = QPushButton(text)
-                        # k=key, v=value запоминают устройство и значение именно этой кнопки.
                         button.clicked.connect(lambda checked=False, k=key, v=value: self.submit('device', key=k, value=v))
                         row.addWidget(button);self.buttons[key].append((button, value))
                     group_layout.addLayout(row)
                 layout.addWidget(group)
             layout.addStretch();scroll.setWidget(control);self.tabs.addTab(scroll, 'Управление')
-            scenes_page = QWidget();scenes_layout = QVBoxLayout(scenes_page)
-            self.scene_table = QTableWidget(0,2);self.scene_table.setHorizontalHeaderLabels(['Название', 'Действия'])
-            self.scene_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-            self.scene_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-            self.scene_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-            self.scene_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-            self.scene_table.setColumnWidth(0, 180)
-            self.scene_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-            scenes_layout.addWidget(self.scene_table)
-            self.run_scene_button = QPushButton('Выполнить')
-            self.run_scene_button.clicked.connect(self.run_selected)
-            scenes_layout.addWidget(self.run_scene_button)
-            self.tabs.addTab(scenes_page, 'Сценарии')
             history_page = QWidget();history_layout = QVBoxLayout(history_page)
             self.history_table = QTableWidget(0,4);self.history_table.setHorizontalHeaderLabels(['ID','Время','Событие','Подробности'])
             self.history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -95,11 +80,11 @@ def run_gui(testing=False):
             mode_description = QLabel(
                 '<b>Дома</b> — свет включается по движению. При возвращении первого человека по RFID охрана снимается. '
                 'С 16:00 до 07:00 свет кухни включается на 2 минуты.<br><br>'
-                '<b>Не дома</b> — свет выключается, охрана включается после прогрева датчиков.<br><br>'
+                '<b>Не дома</b> — свет выключается, шторы закрываются. Охрана включается после прогрева датчиков.<br><br>'
                 '<b>Сон</b> — с 23:00 до 07:00 включается после 10 минут без движения, если кто-то дома. '
                 'Основной свет выключен, ночники детской и спальни горят. Ночники кухни включаются по движению.<br><br>'
-                '<b>Утро</b> — включается кнопкой или при выходе из сна. Открывает шторы, выключает основной свет '
-                'и выключает ночники детской, спальни и ночники кухни.<br>'
+                '<b>Утро</b> — доступно, когда кто-то дома. Снимает охрану, открывает шторы, включает основной свет '
+                'во всех комнатах и выключает все ночники.<br>'
                 'Пробуждение в будни — с 07:00, в выходные — по движению с 07:00. '
                 'Движение в первые 30 минут сна тоже запускает пробуждение.'
             )
@@ -110,9 +95,23 @@ def run_gui(testing=False):
             self.auto_error.hide()
             auto_layout.addWidget(self.auto_error)
             auto_layout.addStretch()
-            self.scenario_help = QLabel('Чтобы добавить другой сценарий, свяжитесь с администратором.')
-            self.scenario_help.setWordWrap(True)
-            auto_layout.addWidget(self.scenario_help)
+            device_description = QLabel(
+                '<b>Датчики и устройства по режимам</b><br>'
+                'PIR-датчики движения стоят в детской, спальне и на кухне. '
+                'RFID-брелоки отмечают приход и уход жильцов.<br>'
+                '<b>Дома:</b> днём PIR включает основной свет своей комнаты на 2 минуты. '
+                'Ночью он включает ночник своей комнаты и оба ночника кухни. '
+                'Новое движение продлевает таймер.<br>'
+                '<b>Не дома:</b> основной свет и ночники во всех комнатах выключены, шторы закрыты. '
+                'После прогрева охрана включается, горит её индикатор. '
+                'При движении срабатывает тревога: свет и индикатор мигают, зуммер пищит.<br>'
+                '<b>Сон:</b> основной свет во всех комнатах выключен. Ночники детской и спальни горят. '
+                'PIR кухни включает оба кухонных ночника на 2 минуты.<br>'
+                '<b>Утро:</b> основной свет детской, спальни и кухни включён. '
+                'Все ночники выключены, шторы открыты, охрана снята.'
+            )
+            device_description.setWordWrap(True)
+            auto_layout.addWidget(device_description)
             self.tabs.addTab(auto_page, 'Автоматизация')
 
             self.connection_label = QLabel('Не подключено')
@@ -123,13 +122,13 @@ def run_gui(testing=False):
             self.message.setTextFormat(Qt.TextFormat.PlainText)
             root.addWidget(self.message)
 
+            # Worker объявлен ниже, внутри run_gui (см. egor_worker.py). Его сигналы доходят до окна в главном потоке.
             self.worker = Worker(path, factory)
             self.worker.snapshot_ready.connect(self.render)
             self.worker.history_ready.connect(self.render_history)
             self.worker.result.connect(self.finished_job)
             self.worker.finished.connect(self.worker_finished)
             self.worker.start();self.scan_ports();self.refresh_enabled()
-
             self.flash = QTimer(self);self.flash.setInterval(250);self.flash.timeout.connect(self.refresh_alarm);self.flash.start()
 
         def scan_ports(self):
@@ -145,7 +144,7 @@ def run_gui(testing=False):
         def connect_port(self):
             self.submit('connect', port=self.port.currentText().strip())
 
-        # Окно отправляет задание рабочему потоку, если сейчас ничего не выполняется.
+        # Пока идёт задание (busy), новые не отправляются.
         def submit(self, kind, **data):
             if self.busy or self.closing or not self.worker.isRunning():
                 return
@@ -157,7 +156,7 @@ def run_gui(testing=False):
             self.message.setStyleSheet('color:#246340' if ok else 'color:#a53636')
             self.refresh_enabled()
 
-        # Обновляет окно по снимку состояния, присланному рабочим потоком.
+        # Перерисовывает окно по снимку данных от Worker.
         def render(self, data):
             self.data = data
             state = data['state']
@@ -179,27 +178,11 @@ def run_gui(testing=False):
                 readings.append(name + ' ' + pin + ': ' + status)
             self.sensor_label.setText('\n'.join(readings))
             self.presence_label.setText('RFID, сохранённый статус: ' + ' · '.join(p['name'] + ' — ' + ('дома' if p['present'] else 'не дома') for p in data['presence']))
-            signature = json.dumps(data['scenes'], ensure_ascii=False, sort_keys=True)
-            if signature != self.scene_signature:
-                selected = self.selected_scene()
-                selected_id = selected['id'] if selected else None
-                self.scene_rows = data['scenes'];self.scene_signature = signature
-                self.scene_table.setRowCount(len(self.scene_rows))
-                for row, scene in enumerate(self.scene_rows):
-                    description = '; '.join(DEVICES[k][0] + ': ' + (('открыть' if scene['actions'][k] else 'закрыть') if k == 'curtains' else ('вкл' if scene['actions'][k] else 'выкл')) for k in DEVICES if k in scene['actions'])
-                    self.scene_table.setItem(row,0,QTableWidgetItem(scene['name']))
-                    self.scene_table.setItem(row,1,QTableWidgetItem(description))
-                    if scene['id'] == selected_id:
-                        self.scene_table.selectRow(row)
-                if self.scene_table.currentRow() < 0 and self.scene_rows:
-                    self.scene_table.selectRow(0)
-                self.scene_table.resizeRowsToContents()
             error = data.get('automation', {}).get('error', '')
             self.auto_error.setText(error)
             self.auto_error.setVisible(bool(error))
             self.refresh_enabled();self.refresh_alarm()
 
-        # Включает и выключает кнопки в зависимости от связи, свежести данных и занятости.
         def refresh_enabled(self):
             state = self.data['state'];idle = not self.busy and not self.closing and self.worker.isRunning()
             fresh = bool(idle and self.data['fresh'] and state)
@@ -213,7 +196,6 @@ def run_gui(testing=False):
             self.disconnect_button.setEnabled(idle and self.data['connected'])
             self.port.setEnabled(idle and not self.data['connected'])
             self.refresh_ports.setEnabled(idle)
-            self.run_scene_button.setEnabled(fresh and bool(self.scene_rows))
             self.history_button.setEnabled(idle)
             current_mode = self.data.get('automation', {}).get('mode')
             for mode, button in self.auto_mode_buttons.items():
@@ -235,15 +217,6 @@ def run_gui(testing=False):
                 if flashing:
                     label.setText('Тревога — мигает')
 
-        def selected_scene(self):
-            row = self.scene_table.currentRow()
-            return self.scene_rows[row] if 0 <= row < len(self.scene_rows) else None
-
-        def run_selected(self):
-            scene = self.selected_scene()
-            if scene:
-                self.submit('run_scene', id=scene['id'])
-
         def render_history(self, rows):
             self.history_table.setRowCount(len(rows))
             for row, record in enumerate(rows):
@@ -252,7 +225,6 @@ def run_gui(testing=False):
                     self.history_table.setItem(row,column,QTableWidgetItem(str(value)))
 
         def worker_finished(self):
-            # busy — выполняется задание, кнопки на это время заблокированы.
             self.busy = False
             data = dict(self.data, connected=False, fresh=False, state=None,
                         connection='Обмен с Arduino остановлен')
@@ -260,7 +232,7 @@ def run_gui(testing=False):
             if self.closing:
                 self.close()
 
-        # При закрытии окна просим поток остановиться и ждём, пока он закончит.
+        # При закрытии сначала останавливается Worker, чтобы освободить COM-порт.
         def closeEvent(self, event):
             if self.worker.isRunning():
                 self.closing = True;self.flash.stop();self.worker.stop.set();self.refresh_enabled()
@@ -268,11 +240,12 @@ def run_gui(testing=False):
             else:
                 event.accept()
 
+    # ВСТАВКА: здесь внутрь run_gui подставляется class Worker из egor_worker.py
+    # (после SmartHomeWindow, перед строкой app = QApplication...).
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle('Fusion')
     family = 'Segoe UI'
     if sys.platform == 'win32':
-
         font_path = Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts'/'segoeui.ttf'
         if font_path.is_file():
             ident = QFontDatabase.addApplicationFont(str(font_path))
@@ -280,18 +253,18 @@ def run_gui(testing=False):
             if families:
                 family = families[0]
     app.setFont(QFont(family, 10))
-
+    # Для тестов возвращаем app и класс окна без запуска цикла Qt.
     if testing:
         return app, SmartHomeWindow
     window = SmartHomeWindow();window.show()
     return app.exec()
 
 
-# Точка запуска.
-# Выполняется только при запуске этого файла, а не при импорте.
+# Точка запуска: run_gui вызывается, когда все классы уже объявлены.
 if __name__ == '__main__':
     try:
         sys.exit(run_gui())
     except ImportError as exc:
         print('Установи зависимости: python -m pip install -r requirements.txt\n', exc)
         sys.exit(1)
+
