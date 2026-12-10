@@ -14,6 +14,12 @@ DEVICES = {  # Поля кортежа: название, комната, тип
     'alarm': ('Охрана', 'Дом', 'security', 'ALARM', 'D9 — индикатор'),
 }
 LIGHTS = tuple(k for k, d in DEVICES.items() if d[2] in ('light', 'night'))  # items() даёт пары (ключ, описание). d[2] — тип. tuple() собирает ключи ламп и ночников
+AWAY_ACTIONS = dict(dict.fromkeys(LIGHTS, 0), curtains=0, alarm=1)
+MORNING_EMPTY_MESSAGE = 'Режим «Утро» доступен, только когда кто-то дома'
+MORNING_ACTIONS = {'alarm': 0}
+MORNING_ACTIONS.update({key: int(DEVICES[key][2] == 'light') for key in LIGHTS})
+MORNING_ACTIONS['curtains'] = 1
+
 RESIDENTS = {
     'CD 4E 0F 06': 'Папа', 'D7 61 A2 64': 'Мама', 'F7 E3 36 B0': 'Сын',
 }
