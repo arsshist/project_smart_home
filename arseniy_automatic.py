@@ -38,7 +38,7 @@ class Automation:
         self.sleep_since=float(saved['value']) if saved else self.engine.wall_clock().timestamp()  # Читает начало сна из базы или получает отметку Unix через timestamp()
         if self.mode=='sleep' and saved is None:
             with self.store.db:
-                self.store.db.execute("INSERT INTO qt_settings VALUES('sleep_since',?)",(str(self.sleep_since),))  # ? обозначает SQL-параметр. Запятая в (значение,) создаёт кортеж из одного элемента
+                self.store.db.execute("INSERT INTO qt_settings VALUES('sleep_since',?)",(str(self.sleep_since),))  # ? обозначает SQL-параметр
         self.reset_observation()  # Создаёт пустые данные наблюдения: сбрасывает отсчёт тишины, события движения и таймеры света
 
     def observe(self,state):#запоминает движение и время тишины по новым показаниям Arduino
@@ -67,9 +67,9 @@ class Automation:
             self.motion_seen[room] = (now, self.engine.wall_clock())  # Записывает две отметки последнего движения. Например,120.5 и местное время 10.12.2026 23:15
 
     async def tick(self, now=None):
-        # now — местные дата и время. Один вызов проверяет расписание и правила дома
+        # now — местные дата и время. Один вызов проверяет расписание и правила дома.
         now = now or datetime.now().astimezone()  # Если дату и время не передали, берёт текущее местное время
-        if not self.engine.link.fresh():  # fresh() проверяет, открыт ли порт
+        if not self.engine.link.fresh():
             self.reset_observation()  # Сбрасывает движение, отсчёт тишины и таймеры
             self.error = 'Ожидание свежих данных Arduino'
             return
@@ -81,6 +81,8 @@ class Automation:
 
         try:
             self.error = ''
+            if self.mode == 'morning' and count == 0:
+                self.mode_change('away', now, returning=False)
             if self.pending:  # pending означает, что выбранный режим ещё нужно применить к устройствам
                 self.pending = not await self.apply_mode(now)  # await ждёт применения режима. Если вернулся False, pending остаётся True для повтора
                 if self.pending:  # Если режим пока не применился, эта ветка завершит проход и оставит попытку на потом
@@ -88,41 +90,40 @@ class Automation:
 
             if self.mode == 'away':
                 await self.apply_mode(now)  # В режиме away поддерживает выключенный свет и включённую охрану
-                self.motion_events.clear()
+                self.motion_events.clear()  
                 return
 
             if self.mode == 'sleep':
-                if not self._should_wake(now):  # should_wake() проверяет время и движение
+                if not self._should_wake(now):  # _should_wake() проверяет время и движение
                     await self.apply_mode(now)  # Если сон продолжается, применяет настройки света и ночников для сна
                     self.motion_events.clear()
                     return
-                wake_motion = set(self.motion_events)  # Копирует события движения, чтобы сохранить их при смене режима
-                self.mode_change('home', now, returning=False, disarm=False)
-                await self.values({k: 0 for k in LIGHTS if DEVICES[k][2] == 'night'})  # Собирает словарь «ключ ночника → 0» и ждёт отправки команд
-                self.motion_events.update(wake_motion)
+                self.mode_change('morning' if count > 0 else 'away', now, returning=False)
+                self.pending = not await self.apply_mode(now)  # Сразу применяет выбранный режим
+                return 
 
-            night = now.hour >= 23 or now.hour < 7
-            await self._update_lights(night)  # Ждёт обработки движения и таймеров света с учётом времени суток
+            night = now.hour >= 23 or now.hour < 7 
+            await self._update_lights(night)
 
-            if (  # Для сна нужны ночь, присутствие людей, свежие показания и десять минут тишины
+            if (
                 night and count > 0
-                and self.report_at is not None and self.clock() - self.report_at < 4
-                and self.quiet_since is not None and self.clock() - self.quiet_since >= 600
+                and self.report_at is not None and self.clock() - self.report_at < 4  # Проверяет, что пригодный отчёт есть и с него прошло менее четырёх секунд
+                and self.quiet_since is not None and self.clock() - self.quiet_since >= 600  # Проверяет, что был начат отсчёт тишины и накопилось хотя бы 600 секунд
             ):
                 self.mode_change('sleep', now)
-                self.pending = not await self.apply_mode(now)
+                self.pending = not await self.apply_mode(now)  # Сразу применяет сон. pending будет True, если настройки придётся применить повторно
         except (OSError, ValueError) as exc:
             self.error = str(exc)
-            self.next_tick = self.clock() + 5
+            self.next_tick = self.clock() + 5  # Откладывает следующую попытку основного прохода на пять секунд
             if isinstance(exc, OSError):  # Проверяет тип ошибки
                 self.engine.link.close()
                 self.reset_observation()  # После сбоя очищает наблюдения
             self.store.log('Ошибка автоматики', self.error)
 
     def _update_presence(self, now):
-        # now — время перехода режима. previous и count — прежнее и новое число людей.
+        # now — время перехода режима. previous и count — прежнее и новое число людей
         previous = self.people
-        for count in self.presence_events:  # Очередь сохраняет промежуточные события: 0 и 1 подряд покажут уход последнего и возвращение первого человека.
+        for count in self.presence_events:  # Очередь сохраняет промежуточные события: 0 и 1 подряд покажут уход последнего и возвращение первого человека
             if self.people > 0 and count == 0:
                 self.mode_change('away', now)
             elif self.people == 0 and count > 0:
@@ -130,7 +131,7 @@ class Automation:
             self.people = count
         self.presence_events.clear()
 
-        count = self.count_people()  # Сверяет подсчёт людей после событий с данными базы.
+        count = self.count_people()  # Сверяет подсчёт людей после событий с данными базы
         if count != self.people:
             if count == 0:
                 self.mode_change('away', now)
