@@ -1,3 +1,6 @@
+import asyncio
+import serial
+import time
 class SerialLink:
     # self — текущий объект этого класса; self.имя — его атрибут
     # self.port        — объект COM-порта; None, если соединения нет
