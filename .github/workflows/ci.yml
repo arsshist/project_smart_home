@@ -23,4 +23,4 @@ jobs:
       - name: Install dependencies
         run: pip install PySide6 pyserial
       - name: Check Python code
-        run: python -m compileall -q 
+        run: python -m compileall -q .
