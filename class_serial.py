@@ -18,7 +18,7 @@ class SerialLink:
         # self — объект SerialLink, on_line — обработчик полученных строк
         # factory открывает порт, clock измеряет интервалы
         # targets хранит команды, alarm_triggered — сообщение о тревоге
-        self.on_line = on_line  # Сохраняет метод Engine.on_line. Здесь self — объект SerialLink
+        self.on_line = on_line
         self.factory = factory
         self.clock = clock
         self.port = None
@@ -97,7 +97,7 @@ class SerialLink:
         self.state = {**self.state, **self._output_targets()}  # Два ** распаковывают словари. Новые цели заменяют старые, показания PIR сохраняются
 
     def _output_targets(self):
-        return dict(values=self.targets.copy(), angle=0 if self.targets['curtains'] else 120)  # copy() отделяет сохранённый отчёт от изменяемого словаря команд. Угол вычисляется по последней цели штор
+        return dict(values=self.targets.copy(), angle=0 if self.targets['curtains'] else 120)  # copy() отделяет сохранённый отчёт от изменяемого словаря команд. Угол вычисляется по последнему состоянию штор
 
     async def write(self, text):
         # text — строка команды, data — её байты ASCII с переводом строки
@@ -108,6 +108,8 @@ class SerialLink:
         written = await asyncio.to_thread(self.port.write, data)  # to_thread() записывает команду в отдельном потоке. await возвращает число записанных байтов
         if written != len(data):
             raise ConnectionError('Команда записана в COM-порт не полностью')
+        # Даём UNO время прочитать команду, даже если в этот момент опрашивается RFID
+        await asyncio.sleep(0.06)
 
     def read(self):
         # waiting — число доступных байтов за один проход, data — полученная порция
