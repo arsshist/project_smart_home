@@ -60,6 +60,9 @@
     # Меняет режим. pending=True означает, что режим ещё нужно применить к устройствам.
     def mode_change(self,mode,now=None,returning=True,disarm=True):
         now=now or datetime.now().astimezone()
+        if mode not in self.NAMES:raise ValueError('Неизвестный режим')        
+        if mode == 'morning' and self.count_people() == 0:            
+            raise ValueError(MORNING_EMPTY_MESSAGE)
         if mode not in self.NAMES:raise ValueError('Неизвестный режим')
         # Сон разрешён только с 23:00 до 07:00, когда кто-то дома и дом не в режиме «Не дома».
         if mode == 'sleep' and (
