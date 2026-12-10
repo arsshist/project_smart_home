@@ -97,3 +97,4 @@
                 if engine:
                     engine.link.close()
                 if store:
+                    store.close()
