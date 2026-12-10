@@ -1,7 +1,7 @@
-from datetime import datetime
 
 
-class Automation:
+
+
     # Пора ли выйти из «Сна»: движение в первые 30 минут сна
     # или день с 07:00 до 23:00 (в будни сам, в выходные только по движению).
     def _should_wake(self, now):
