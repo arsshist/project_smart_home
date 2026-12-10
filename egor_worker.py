@@ -3,7 +3,7 @@
 
     # Рабочий поток: только он работает с Store, Engine и COM-портом.
     # Окно общается с ним через очередь заданий и сигналы.
-class Worker(QThread):
+    class Worker(QThread):
         # Сигналы в окно: снимок состояния, история, результат команды (текст, успех).
         snapshot_ready = Signal(dict)
         history_ready = Signal(list)
