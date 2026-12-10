@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 class Automation:
     # self.engine          — общий контроллер Engine; через него вызываются команды Arduino
     # self.store           — объект работы с базой данных SQLite
